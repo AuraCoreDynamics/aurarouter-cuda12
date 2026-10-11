@@ -1,4 +1,17 @@
-\"\"\"AuraRouter CUDA 12.4 Backend Package\"\"\"
+\"\"\"AuraRouter CUDA 12.4 Backend Package.
+
+This is a **binary backend**, not an MCP provider.  It ships pre-built
+llama.cpp binaries compiled with CUDA 12.4 support and configures the
+runtime environment (DLL search paths, PATH) so that AuraRouter's
+built-in ``llamacpp`` / ``llamacpp-server`` providers can use GPU
+acceleration.
+
+Because it does not expose an MCP server, it intentionally does **not**
+register an ``aurarouter.providers`` entry point or implement
+``get_provider_metadata()``.  Discovery and lifecycle are handled by the
+core ``llamacpp`` providers that load binaries from the path returned by
+:func:`get_bin_dir`.
+\"\"\"
 
 import os
 import sys
