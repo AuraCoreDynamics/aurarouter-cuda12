@@ -4,11 +4,9 @@ __pycache__/
 *$py.class
 
 # C extensions
-*.so
 
 # Distribution / packaging
 .Python
-src/aurarouter_cuda12/bin/
 build/
 develop-eggs/
 dist/
