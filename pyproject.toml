@@ -9,6 +9,7 @@ authors = [{ name = "Steven Siebert", email = "info@auracoredynamics.com" }]
 description = "CUDA 12.4 backend for AuraRouter"
 readme = "README.md"
 requires-python = ">=3.12"
+dependencies = ["aurarouter>=0.7.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

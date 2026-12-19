@@ -111,26 +111,32 @@ def update_version_files(tag: str, arch: str) -> None:
 
 
 def package_and_split(stage_dir: Path, bin_dir: Path) -> None:
-    if bin_dir.exists():
-        shutil.rmtree(bin_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="payload_stage_") as tmp_pkg:
+        tmp_out = Path(tmp_pkg)
+        archive = tmp_out / "payload.tar.gz"
+        files = sorted(f for f in stage_dir.iterdir() if f.is_file() or f.is_symlink())
+        with tarfile.open(archive, "w:gz", compresslevel=9) as tf:
+            for f in files:
+                tf.add(f, arcname=f.name, recursive=False)
 
-    archive = bin_dir / "payload.tar.gz"
-    files = sorted(f for f in stage_dir.iterdir() if f.is_file())
-    with tarfile.open(archive, "w:gz", compresslevel=9) as tf:
-        for f in files:
-            tf.add(f, arcname=f.name)
+        if archive.stat().st_size > CHUNK_SIZE:
+            with archive.open("rb") as src:
+                index = 0
+                while True:
+                    chunk = src.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    (tmp_out / f"payload.tar.gz.{index:02d}").write_bytes(chunk)
+                    index += 1
+            archive.unlink()
 
-    if archive.stat().st_size > CHUNK_SIZE:
-        with archive.open("rb") as src:
-            index = 0
-            while True:
-                chunk = src.read(CHUNK_SIZE)
-                if not chunk:
-                    break
-                (bin_dir / f"payload.tar.gz.{index:02d}").write_bytes(chunk)
-                index += 1
-        archive.unlink()
+        new_payloads = sorted(tmp_out.glob("payload.tar.gz*"))
+        for old in list(bin_dir.glob("payload.tar.gz*")):
+            if old.is_file() or old.is_symlink():
+                old.unlink()
+        for new_file in new_payloads:
+            os.replace(new_file, bin_dir / new_file.name)
 
 
 def required_artifacts() -> list[str]:
@@ -166,7 +172,12 @@ def validate_staged_artifacts(stage_dir: Path) -> None:
 
 def stage_cuda_runtime_libs(cuda_path: Path, stage_dir: Path) -> None:
     if sys.platform == "win32":
-        lib_dir = cuda_path / "bin"
+        search_dirs = (
+            [cuda_path / "bin" / "x64", cuda_path / "bin"]
+            if CUDA_MAJOR >= 13
+            else [cuda_path / "bin"]
+        )
+        lib_dir = next((d for d in search_dirs if d.exists()), search_dirs[0])
         names = (
             f"cudart64_{CUDA_MAJOR}.dll",
             f"cublas64_{CUDA_MAJOR}.dll",
@@ -190,8 +201,13 @@ def stage_cuda_runtime_libs(cuda_path: Path, stage_dir: Path) -> None:
         if not candidates:
             raise RuntimeError(f"Required CUDA runtime library not found: {lib_dir / name}")
         for candidate in candidates:
-            if candidate.is_file():
-                shutil.copy2(candidate, stage_dir / candidate.name)
+            dest = stage_dir / candidate.name
+            if dest.exists() or dest.is_symlink():
+                dest.unlink()
+            if sys.platform != "win32" and candidate.is_symlink():
+                os.symlink(os.readlink(candidate), dest)
+            elif candidate.is_file():
+                shutil.copy2(candidate, dest, follow_symlinks=(sys.platform == "win32"))
 
 
 def check_prerequisites(cuda_path: Path) -> dict[str, str]:
@@ -226,6 +242,11 @@ def main() -> int:
     parser.add_argument("--arches", nargs="+", default=ARCHES, help="CUDA architectures to build")
     parser.add_argument("--force", action="store_true", help="Build even if tag matches metadata.py")
     parser.add_argument("--dry-run", action="store_true", help="Validate prerequisites and print plan without building or pushing")
+    parser.add_argument(
+        "--clean-untracked-bin",
+        action="store_true",
+        help="Allow removing untracked files under src/<pkg>/bin/ before staging new payloads",
+    )
     args = parser.parse_args()
 
     arches = [normalize_arch(a) for a in args.arches]
@@ -242,12 +263,23 @@ def main() -> int:
     prereqs = check_prerequisites(cuda_path)
     print(f"Prerequisites: {json.dumps(prereqs)}")
 
+    untracked_bin = _git_output(
+        ["ls-files", "--others", "--exclude-standard", "--", f"src/{PKG_MOD}/bin"]
+    )
     if args.dry_run:
         dirty = _git_output(["status", "--short", "--untracked-files=no"])
         branches = _git_output(["branch", "-a"])
         print(f"Tracked working tree dirty: {bool(dirty)}")
         if dirty:
             print(dirty)
+        if untracked_bin:
+            print(f"Untracked files under src/{PKG_MOD}/bin/ detected:")
+            print(untracked_bin)
+            print(
+                f"  [dry-run] Real builds will refuse unless moved/cleaned or --clean-untracked-bin is passed."
+            )
+        else:
+            print(f"Untracked files under src/{PKG_MOD}/bin/: none")
         print("Existing branches:")
         print(branches)
         for arch in arches:
@@ -275,6 +307,17 @@ def main() -> int:
     if dirty:
         raise RuntimeError(f"Refusing to switch branches with dirty tracked files:\n{dirty}")
 
+    if untracked_bin and not args.clean_untracked_bin:
+        raise RuntimeError(
+            f"Refusing to overwrite untracked files under src/{PKG_MOD}/bin/:\n"
+            f"{untracked_bin}\n"
+            "Move/clean them first, or re-run with --clean-untracked-bin."
+        )
+    if untracked_bin and args.clean_untracked_bin:
+        bin_root = REPO_ROOT / "src" / PKG_MOD / "bin"
+        if bin_root.exists():
+            shutil.rmtree(bin_root)
+
     original_branch = _git_output(["branch", "--show-current"]) or "main"
 
     with tempfile.TemporaryDirectory(prefix="llamacpp_build_") as tmp:
@@ -284,6 +327,8 @@ def main() -> int:
             "https://github.com/ggml-org/llama.cpp.git", str(src_dir),
         ])
 
+        on_temp_branch = False
+        build_succeeded = False
         try:
             for arch in arches:
                 branch = f"sm_{arch}"
@@ -297,6 +342,8 @@ def main() -> int:
                     f"-DCMAKE_CUDA_ARCHITECTURES={arch}",
                     "-DGGML_CUDA_FA_ALL_QUANTS=OFF",
                     "-DBUILD_SHARED_LIBS=ON",
+                    "-DLLAMA_CURL=OFF",
+                    "-DLLAMA_BUILD_TESTS=OFF",
                 ])
                 run([
                     "cmake", "--build", str(build_dir),
@@ -305,14 +352,22 @@ def main() -> int:
 
                 for pattern in ("llama-server.exe", "llama-server", "*.dll", "*.so*"):
                     for f in build_dir.rglob(pattern):
-                        if f.is_file() and not any(x in f.name for x in EXCLUDED_SUBSTRINGS):
-                            shutil.copy2(f, stage_dir / f.name)
+                        if any(x in f.name for x in EXCLUDED_SUBSTRINGS):
+                            continue
+                        dest = stage_dir / f.name
+                        if sys.platform != "win32" and f.is_symlink():
+                            if dest.exists() or dest.is_symlink():
+                                dest.unlink()
+                            os.symlink(os.readlink(f), dest)
+                        elif f.is_file():
+                            shutil.copy2(f, dest, follow_symlinks=(sys.platform == "win32"))
 
                 if cuda_env:
                     stage_cuda_runtime_libs(cuda_path, stage_dir)
                 validate_staged_artifacts(stage_dir)
 
                 run(["git", "-C", str(REPO_ROOT), "checkout", "-B", branch, original_branch])
+                on_temp_branch = True
                 rel_bin_dir = Path("src") / PKG_MOD / "bin" / plat
                 package_and_split(stage_dir, REPO_ROOT / rel_bin_dir)
                 update_version_files(target_tag, arch)
@@ -327,9 +382,17 @@ def main() -> int:
                     "git", "-C", str(REPO_ROOT), "commit",
                     "-m", f"Build {target_tag} for {branch}",
                 ])
-                run(["git", "-C", str(REPO_ROOT), "push", "-u", "origin", branch])
+                run([
+                    "git", "-C", str(REPO_ROOT), "push",
+                    "--force-with-lease", "-u", "origin", branch,
+                ])
+            build_succeeded = True
         finally:
-            run(["git", "-C", str(REPO_ROOT), "checkout", original_branch])
+            if not build_succeeded and on_temp_branch:
+                run(["git", "-C", str(REPO_ROOT), "reset", "--hard"])
+                run(["git", "-C", str(REPO_ROOT), "checkout", "-f", original_branch])
+            elif on_temp_branch:
+                run(["git", "-C", str(REPO_ROOT), "checkout", original_branch])
 
     return 0
 
