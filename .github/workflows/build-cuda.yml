@@ -46,7 +46,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install CUDA 12.4 Toolkit
-        uses: Jimver/cuda-toolkit@v0.2.21
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "12.4.1"
           sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cuda_cccl"]'
