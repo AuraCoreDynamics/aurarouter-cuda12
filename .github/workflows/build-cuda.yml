@@ -1,0 +1,69 @@
+name: Build CUDA 12.4 Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "llama.cpp release tag (e.g. b13171, leave blank for latest)"
+        required: false
+        default: "b13171"
+        type: string
+      platform:
+        description: "Target platform"
+        required: true
+        default: "win-x64"
+        type: choice
+        options:
+          - win-x64
+          - linux-x64
+      force:
+        description: "Force rebuild even if metadata.py matches tag"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: cuda12 (${{ inputs.platform }} / sm_${{ matrix.arch }})
+    runs-on: ${{ inputs.platform == 'win-x64' && 'windows-latest' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ["75", "80", "86", "89", "90"]
+
+    steps:
+      - name: Checkout repository (full history for --force-with-lease)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CUDA 12.4 Toolkit
+        uses: Jimver/cuda-toolkit@v0.2.21
+        with:
+          cuda: "12.4.1"
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cuda_cccl"]'
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Build and push sm_${{ matrix.arch }}
+        shell: bash
+        run: |
+          ARGS="--arches ${{ matrix.arch }} --clean-untracked-bin"
+          if [ -n "${{ inputs.tag }}" ]; then
+            ARGS="$ARGS --tag ${{ inputs.tag }}"
+          fi
+          if [ "${{ inputs.force }}" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          python scripts/build_all_arches.py $ARGS
