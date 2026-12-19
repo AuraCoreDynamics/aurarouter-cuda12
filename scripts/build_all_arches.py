@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Deterministic multi-architecture CUDA build & branch-update script for aurarouter-cuda12.
 
-1. Checks GitHub for the latest ggml-org/llama.cpp `bXXXX` release tag.
+1. Resolves the target ggml-org/llama.cpp `bXXXX` release tag (explicit `--tag` or GitHub API).
 2. Compares against `llama_cpp_build` in `src/aurarouter_cuda12/metadata.py`.
-3. If newer (or `--force`), compiles `llama-server` for each target CUDA architecture
-   (cross-compiling via `CMAKE_CUDA_ARCHITECTURES` — no target GPU hardware required),
-   packages + splits `payload.tar.gz` into <95 MB chunks, updates `pyproject.toml`,
-   `recipe/meta.yaml`, and `metadata.py` on each `sm_<arch>` branch, commits, and pushes.
+3. In `--dry-run` mode, validates prerequisites (`git`, `cmake`, `nvcc`/CUDA toolkit),
+   target branches, and planned metadata updates without cloning, compiling, or pushing.
+4. Otherwise, builds `llama-server` per architecture, validates all required runtime
+   artifacts are staged, streams `payload.tar.gz` into <95 MB chunks, updates metadata on
+   each `sm_<arch>` branch, commits only build/metadata paths, and restores `main`.
 """
 
 from __future__ import annotations
@@ -26,13 +27,32 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PKG_NAME = "aurarouter-cuda12"
 PKG_MOD = "aurarouter_cuda12"
+CUDA_MAJOR = 12
+CUDA_LABEL = "CUDA 12.4"
 ARCHES = ["75", "80", "86", "89", "90"]
 CHUNK_SIZE = 95 * 1024 * 1024
+EXCLUDED_SUBSTRINGS = (
+    "cli-impl",
+    "bench-impl",
+    "perplexity-impl",
+    "quantize-impl",
+    "completion-impl",
+    "fit-params-impl",
+)
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> None:
     print(f"+ {' '.join(cmd)}")
     subprocess.run(cmd, cwd=cwd, check=True)
+
+
+def normalize_arch(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    if cleaned.startswith("sm_"):
+        cleaned = cleaned[3:]
+    if not cleaned.isdigit():
+        raise ValueError(f"Invalid CUDA architecture '{raw}'. Expected numeric e.g. '86' or 'sm_86'.")
+    return cleaned
 
 
 def get_latest_llamacpp_tag() -> str:
@@ -55,27 +75,39 @@ def get_current_build() -> str:
     return m.group(1) if m else ""
 
 
-def update_version_files(tag: str, arch: str) -> None:
+def compute_metadata_updates(tag: str, arch: str) -> dict[str, tuple[str, str]]:
     build_num = tag.lstrip("b")
     version = f"0.5.{build_num}"
-
-    pyproject = REPO_ROOT / "pyproject.toml"
-    pyproject.write_text(
-        re.sub(r'version\s*=\s*"[^"]+"', f'version = "{version}"', pyproject.read_text(encoding="utf-8")),
-        encoding="utf-8",
+    pyproject_old = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    pyproject_new = re.sub(
+        r'version\s*=\s*"[^"]+"', f'version = "{version}"', pyproject_old, count=1
     )
 
-    recipe = REPO_ROOT / "recipe" / "meta.yaml"
-    recipe.write_text(
-        re.sub(r'\{% set version = "[^"]+" %\}', f'{{% set version = "{version}" %}}', recipe.read_text(encoding="utf-8")),
-        encoding="utf-8",
+    recipe_old = (REPO_ROOT / "recipe" / "meta.yaml").read_text(encoding="utf-8")
+    recipe_new = re.sub(
+        r'\{% set version = "[^"]+" %\}',
+        f'{{% set version = "{version}" %}}',
+        recipe_old,
+        count=1,
     )
 
-    meta = REPO_ROOT / "src" / PKG_MOD / "metadata.py"
-    text = meta.read_text(encoding="utf-8")
-    text = re.sub(r'"llama_cpp_build"\s*:\s*"[^"]+"', f'"llama_cpp_build": "{tag}"', text)
-    text = re.sub(r'"flavor"\s*:\s*"[^"]+"', f'"flavor": "CUDA 12.4 (sm_{arch})"', text)
-    meta.write_text(text, encoding="utf-8")
+    meta_old = (REPO_ROOT / "src" / PKG_MOD / "metadata.py").read_text(encoding="utf-8")
+    meta_new = re.sub(r'"llama_cpp_build"\s*:\s*"[^"]+"', f'"llama_cpp_build": "{tag}"', meta_old)
+    meta_new = re.sub(
+        r'"flavor"\s*:\s*"[^"]+"',
+        f'"flavor": "{CUDA_LABEL} (sm_{arch})"',
+        meta_new,
+    )
+    return {
+        "pyproject.toml": (pyproject_old, pyproject_new),
+        "recipe/meta.yaml": (recipe_old, recipe_new),
+        f"src/{PKG_MOD}/metadata.py": (meta_old, meta_new),
+    }
+
+
+def update_version_files(tag: str, arch: str) -> None:
+    for rel_path, (_, new_text) in compute_metadata_updates(tag, arch).items():
+        (REPO_ROOT / rel_path).write_text(new_text, encoding="utf-8")
 
 
 def package_and_split(stage_dir: Path, bin_dir: Path) -> None:
@@ -84,16 +116,108 @@ def package_and_split(stage_dir: Path, bin_dir: Path) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
 
     archive = bin_dir / "payload.tar.gz"
-    files = [f for f in stage_dir.iterdir() if f.is_file()]
+    files = sorted(f for f in stage_dir.iterdir() if f.is_file())
     with tarfile.open(archive, "w:gz", compresslevel=9) as tf:
         for f in files:
             tf.add(f, arcname=f.name)
 
-    data = archive.read_bytes()
-    if len(data) > CHUNK_SIZE:
-        for i in range(0, len(data), CHUNK_SIZE):
-            (bin_dir / f"payload.tar.gz.{i // CHUNK_SIZE:02d}").write_bytes(data[i : i + CHUNK_SIZE])
+    if archive.stat().st_size > CHUNK_SIZE:
+        with archive.open("rb") as src:
+            index = 0
+            while True:
+                chunk = src.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                (bin_dir / f"payload.tar.gz.{index:02d}").write_bytes(chunk)
+                index += 1
         archive.unlink()
+
+
+def required_artifacts() -> list[str]:
+    if sys.platform == "win32":
+        return [
+            "llama-server.exe",
+            "ggml-cuda.dll",
+            f"cudart64_{CUDA_MAJOR}.dll",
+            f"cublas64_{CUDA_MAJOR}.dll",
+            f"cublasLt64_{CUDA_MAJOR}.dll",
+        ]
+    return [
+        "llama-server",
+        "libggml-cuda.so",
+        f"libcudart.so.{CUDA_MAJOR}",
+        f"libcublas.so.{CUDA_MAJOR}",
+        f"libcublasLt.so.{CUDA_MAJOR}",
+    ]
+
+
+def validate_staged_artifacts(stage_dir: Path) -> None:
+    present = {f.name for f in stage_dir.iterdir() if f.is_file()}
+    missing = [
+        name
+        for name in required_artifacts()
+        if not any(p == name or p.startswith(f"{name}.") for p in present)
+    ]
+    if missing:
+        raise RuntimeError(
+            f"Missing required runtime artifacts in {stage_dir}: {', '.join(missing)}"
+        )
+
+
+def stage_cuda_runtime_libs(cuda_path: Path, stage_dir: Path) -> None:
+    if sys.platform == "win32":
+        lib_dir = cuda_path / "bin"
+        names = (
+            f"cudart64_{CUDA_MAJOR}.dll",
+            f"cublas64_{CUDA_MAJOR}.dll",
+            f"cublasLt64_{CUDA_MAJOR}.dll",
+        )
+    else:
+        lib_dir = cuda_path / "lib64"
+        if not lib_dir.exists():
+            lib_dir = cuda_path / "lib"
+        names = (
+            f"libcudart.so.{CUDA_MAJOR}",
+            f"libcublas.so.{CUDA_MAJOR}",
+            f"libcublasLt.so.{CUDA_MAJOR}",
+        )
+
+    if not lib_dir.exists():
+        raise RuntimeError(f"CUDA runtime directory not found: {lib_dir}")
+
+    for name in names:
+        candidates = sorted(lib_dir.glob(f"{name}*"))
+        if not candidates:
+            raise RuntimeError(f"Required CUDA runtime library not found: {lib_dir / name}")
+        for candidate in candidates:
+            if candidate.is_file():
+                shutil.copy2(candidate, stage_dir / candidate.name)
+
+
+def check_prerequisites(cuda_path: Path) -> dict[str, str]:
+    git_bin = shutil.which("git")
+    cmake_bin = shutil.which("cmake")
+    nvcc_bin = shutil.which("nvcc")
+    if not nvcc_bin and cuda_path:
+        candidate = cuda_path / "bin" / ("nvcc.exe" if sys.platform == "win32" else "nvcc")
+        if candidate.exists():
+            nvcc_bin = str(candidate)
+    return {
+        "git": git_bin or "MISSING",
+        "cmake": cmake_bin or "MISSING",
+        "nvcc": nvcc_bin or "MISSING",
+        "CUDA_PATH": str(cuda_path) if str(cuda_path) not in ("", ".") else "UNSET",
+    }
+
+
+def _git_output(args: list[str]) -> str:
+    res = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return res.stdout.strip()
 
 
 def main() -> int:
@@ -101,64 +225,114 @@ def main() -> int:
     parser.add_argument("--tag", help="Explicit llama.cpp tag (e.g. b13171)")
     parser.add_argument("--arches", nargs="+", default=ARCHES, help="CUDA architectures to build")
     parser.add_argument("--force", action="store_true", help="Build even if tag matches metadata.py")
-    parser.add_argument("--dry-run", action="store_true", help="Skip git commit/push")
+    parser.add_argument("--dry-run", action="store_true", help="Validate prerequisites and print plan without building or pushing")
     args = parser.parse_args()
 
-    target_tag = args.tag or get_latest_llamacpp_tag()
+    arches = [normalize_arch(a) for a in args.arches]
     current_tag = get_current_build()
-    print(f"Current build: {current_tag} | Target tag: {target_tag}")
+    target_tag = args.tag or (current_tag if args.dry_run and current_tag else get_latest_llamacpp_tag())
+    plat = "win-x64" if sys.platform == "win32" else "linux-x64"
+    cuda_env = os.environ.get("CUDA_PATH", "").strip()
+    cuda_path = Path(cuda_env) if cuda_env else Path()
+
+    print(f"Package: {PKG_NAME} ({CUDA_LABEL})")
+    print(f"Current build: {current_tag or 'unknown'} | Target tag: {target_tag}")
+    print(f"Platform: {plat} | Target branches: {', '.join(f'sm_{a}' for a in arches)}")
+
+    prereqs = check_prerequisites(cuda_path)
+    print(f"Prerequisites: {json.dumps(prereqs)}")
+
+    if args.dry_run:
+        dirty = _git_output(["status", "--short", "--untracked-files=no"])
+        branches = _git_output(["branch", "-a"])
+        print(f"Tracked working tree dirty: {bool(dirty)}")
+        if dirty:
+            print(dirty)
+        print("Existing branches:")
+        print(branches)
+        for arch in arches:
+            updates = compute_metadata_updates(target_tag, arch)
+            changed = [p for p, (old, new) in updates.items() if old != new]
+            print(
+                f"  [dry-run] sm_{arch}: CMAKE_CUDA_ARCHITECTURES={arch} | "
+                f"metadata changes: {', '.join(changed) if changed else 'none'}"
+            )
+        missing_tools = [k for k in ("git", "cmake", "nvcc") if prereqs[k] == "MISSING"]
+        if missing_tools:
+            print(f"[dry-run] Note: missing build tools on PATH: {', '.join(missing_tools)}")
+        print("[dry-run] Completed with zero clones, builds, file writes, or pushes.")
+        return 0
 
     if target_tag == current_tag and not args.force:
         print("Already up to date. Use --force to rebuild.")
         return 0
 
-    plat = "win-x64" if sys.platform == "win32" else "linux-x64"
-    cuda_path = Path(os.environ.get("CUDA_PATH", ""))
+    missing_tools = [k for k in ("git", "cmake", "nvcc") if prereqs[k] == "MISSING"]
+    if missing_tools:
+        raise RuntimeError(f"Missing required build tools: {', '.join(missing_tools)}")
+
+    dirty = _git_output(["status", "--short", "--untracked-files=no"])
+    if dirty:
+        raise RuntimeError(f"Refusing to switch branches with dirty tracked files:\n{dirty}")
+
+    original_branch = _git_output(["branch", "--show-current"]) or "main"
 
     with tempfile.TemporaryDirectory(prefix="llamacpp_build_") as tmp:
         src_dir = Path(tmp) / "llama.cpp"
-        run(["git", "clone", "--depth", "1", "--branch", target_tag, "https://github.com/ggml-org/llama.cpp.git", str(src_dir)])
+        run([
+            "git", "clone", "--depth", "1", "--branch", target_tag,
+            "https://github.com/ggml-org/llama.cpp.git", str(src_dir),
+        ])
 
-        for arch in args.arches:
-            branch = f"sm_{arch}"
-            build_dir = Path(tmp) / f"build_{branch}"
-            stage_dir = Path(tmp) / f"stage_{branch}"
-            stage_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            for arch in arches:
+                branch = f"sm_{arch}"
+                build_dir = Path(tmp) / f"build_{branch}"
+                stage_dir = Path(tmp) / f"stage_{branch}"
+                stage_dir.mkdir(parents=True, exist_ok=True)
 
-            run([
-                "cmake", "-S", str(src_dir), "-B", str(build_dir),
-                "-DGGML_CUDA=ON",
-                f"-DCMAKE_CUDA_ARCHITECTURES={arch}",
-                "-DGGML_CUDA_FA_ALL_QUANTS=OFF",
-                "-DBUILD_SHARED_LIBS=ON",
-            ])
-            run(["cmake", "--build", str(build_dir), "--target", "llama-server", "--config", "Release", "-j"])
+                run([
+                    "cmake", "-S", str(src_dir), "-B", str(build_dir),
+                    "-DGGML_CUDA=ON",
+                    f"-DCMAKE_CUDA_ARCHITECTURES={arch}",
+                    "-DGGML_CUDA_FA_ALL_QUANTS=OFF",
+                    "-DBUILD_SHARED_LIBS=ON",
+                ])
+                run([
+                    "cmake", "--build", str(build_dir),
+                    "--target", "llama-server", "--config", "Release", "-j",
+                ])
 
-            for pattern in ("llama-server.exe", "llama-server", "*.dll", "*.so*"):
-                for f in build_dir.rglob(pattern):
-                    if f.is_file() and not any(x in f.name for x in ("cli-impl", "bench-impl", "perplexity-impl", "quantize-impl", "completion-impl", "fit-params-impl")):
-                        shutil.copy2(f, stage_dir / f.name)
+                for pattern in ("llama-server.exe", "llama-server", "*.dll", "*.so*"):
+                    for f in build_dir.rglob(pattern):
+                        if f.is_file() and not any(x in f.name for x in EXCLUDED_SUBSTRINGS):
+                            shutil.copy2(f, stage_dir / f.name)
 
-            if sys.platform == "win32" and (cuda_path / "bin").exists():
-                for dll in ("cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll"):
-                    src_dll = cuda_path / "bin" / dll
-                    if src_dll.exists():
-                        shutil.copy2(src_dll, stage_dir / dll)
+                if cuda_env:
+                    stage_cuda_runtime_libs(cuda_path, stage_dir)
+                validate_staged_artifacts(stage_dir)
 
-            if not args.dry_run:
-                run(["git", "-C", str(REPO_ROOT), "checkout", "-B", branch, "main"])
-                package_and_split(stage_dir, REPO_ROOT / "src" / PKG_MOD / "bin" / plat)
+                run(["git", "-C", str(REPO_ROOT), "checkout", "-B", branch, original_branch])
+                rel_bin_dir = Path("src") / PKG_MOD / "bin" / plat
+                package_and_split(stage_dir, REPO_ROOT / rel_bin_dir)
                 update_version_files(target_tag, arch)
-                run(["git", "-C", str(REPO_ROOT), "add", "-A"])
-                run(["git", "-C", str(REPO_ROOT), "commit", "-m", f"Build {target_tag} for {branch}"])
+                run([
+                    "git", "-C", str(REPO_ROOT), "add",
+                    "pyproject.toml",
+                    "recipe/meta.yaml",
+                    f"src/{PKG_MOD}/metadata.py",
+                    str(rel_bin_dir),
+                ])
+                run([
+                    "git", "-C", str(REPO_ROOT), "commit",
+                    "-m", f"Build {target_tag} for {branch}",
+                ])
                 run(["git", "-C", str(REPO_ROOT), "push", "-u", "origin", branch])
-
-        if not args.dry_run:
-            run(["git", "-C", str(REPO_ROOT), "checkout", "main"])
+        finally:
+            run(["git", "-C", str(REPO_ROOT), "checkout", original_branch])
 
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
