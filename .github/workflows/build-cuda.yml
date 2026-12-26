@@ -28,7 +28,7 @@ permissions:
 jobs:
   build:
     name: cuda12 (${{ inputs.platform }} / sm_${{ matrix.arch }})
-    runs-on: ${{ inputs.platform == 'win-x64' && 'windows-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.platform == 'win-x64' && 'windows-2022' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,6 +101,9 @@ jobs:
           echo "CUDAToolkit_ROOT=${CUDA_ROOT}" >> "$GITHUB_ENV"
           echo "CUDACXX=${NVCC_PATH}" >> "$GITHUB_ENV"
           echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
+          if [ "${{ inputs.platform }}" = "win-x64" ]; then
+            echo "CUDAFLAGS=-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> "$GITHUB_ENV"
+          fi
           echo "${CUDA_BIN_PATH}" >> "$GITHUB_PATH"
           echo "CUDA_ROOT=${CUDA_ROOT}"
           echo "NVCC_PATH=${NVCC_PATH}"
