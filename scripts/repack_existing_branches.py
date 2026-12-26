@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import os
 import re
 import shutil
@@ -84,8 +85,45 @@ def main() -> int:
     try:
         for arch in args.arches:
             branch = f"sm_{arch}"
-            run(["git", "fetch", "origin", branch])
+            run(["git", "fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"])
             tag = _branch_tag_from_tree("FETCH_HEAD")
+            rel_bin_dir = Path("src") / PKG_MOD / "bin" / args.platform
+
+            # Fast-path: if local branch already has v2 payload.manifest.json for this platform, reuse it
+            already_v2 = (
+                subprocess.run(
+                    ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{branch}:{rel_bin_dir.as_posix()}/payload.manifest.json"],
+                    check=False,
+                    stderr=subprocess.DEVNULL,
+                ).returncode
+                == 0
+            )
+            if already_v2:
+                prev_sha = run(["git", "rev-parse", branch])
+                run(["git", "checkout", "-B", branch, original_branch])
+                run(["git", "checkout", prev_sha, "--", str(rel_bin_dir)])
+                manifest = json.loads((REPO_ROOT / rel_bin_dir / "payload.manifest.json").read_text(encoding="utf-8"))
+                update_version_files(tag, arch)
+                run([
+                    "git",
+                    "add",
+                    "pyproject.toml",
+                    "recipe/meta.yaml",
+                    f"src/{PKG_MOD}/metadata.py",
+                    str(rel_bin_dir),
+                ])
+                run(["git", "commit", "-m", f"chore(payload): repack {tag} {branch} ({args.platform}) to layered v2 XZ"])
+                print(
+                    f"Reused local v2 {branch}: bundle_sha256={manifest['bundle_sha256'][:12]} | "
+                    + ", ".join(
+                        f"{l['name']}={l['compressed_bytes']/1024/1024:.1f}MiB"
+                        for l in manifest["layers"]
+                    )
+                )
+                if args.push:
+                    run(["git", "push", "--force-with-lease", "-u", "origin", branch])
+                continue
+
             with tempfile.TemporaryDirectory(prefix=f"repack_{branch}_") as tmp_str:
                 stage_dir = Path(tmp_str) / "stage"
                 stage_dir.mkdir(parents=True, exist_ok=True)
@@ -94,7 +132,6 @@ def main() -> int:
                     continue
 
                 run(["git", "checkout", "-B", branch, original_branch])
-                rel_bin_dir = Path("src") / PKG_MOD / "bin" / args.platform
                 manifest = pack_directory(
                     stage_dir,
                     REPO_ROOT / rel_bin_dir,

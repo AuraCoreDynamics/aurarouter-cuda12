@@ -386,7 +386,7 @@ def main() -> int:
                 other_rel_bin_dir = f"src/{PKG_MOD}/bin/{other_plat}"
                 fetch_ok = (
                     subprocess.run(
-                        ["git", "-C", str(REPO_ROOT), "fetch", "origin", branch],
+                        ["git", "-C", str(REPO_ROOT), "fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
                         check=False,
                     ).returncode
                     == 0
@@ -437,7 +437,7 @@ def main() -> int:
                     if attempt == 3:
                         raise subprocess.CalledProcessError(push_res.returncode, push_res.args)
                     time.sleep(2 * attempt)
-                    subprocess.run(["git", "-C", str(REPO_ROOT), "fetch", "origin", branch], check=False)
+                    subprocess.run(["git", "-C", str(REPO_ROOT), "fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], check=False)
             build_succeeded = True
         finally:
             if not build_succeeded and on_temp_branch:

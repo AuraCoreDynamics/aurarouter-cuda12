@@ -65,7 +65,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - uses: ilammy/msvc-dev-cmd@v1
 
@@ -125,7 +125,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - uses: mamba-org/setup-micromamba@v2
         with:
