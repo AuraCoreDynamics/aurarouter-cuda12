@@ -56,12 +56,12 @@ jobs:
         with:
           environment-name: cuda-build
           create-args: >-
-            -c nvidia
             -c conda-forge
-            cuda-nvcc=12.4.*
-            cuda-cudart-dev=12.4.*
-            libcublas-dev=12.4.*
-            cuda-cccl=12.4.*
+            cuda-version=12.4.*
+            cuda-nvcc
+            cuda-cudart-dev
+            libcublas-dev
+            cuda-cccl
             cmake
             ninja
 
@@ -69,14 +69,31 @@ jobs:
         shell: bash -el {0}
         run: |
           ENV_PREFIX="${CONDA_PREFIX:-$(micromamba info --base)/envs/cuda-build}"
+          echo "=== Installed CUDA & build packages ==="
+          micromamba list -p "${ENV_PREFIX}" | grep -E "cuda|cublas|nvcc|cmake|ninja" || true
           if [ "${{ inputs.platform }}" = "win-x64" ]; then
-            CUDA_ROOT="$(cygpath -m "${ENV_PREFIX}/Library")"
-            CUDA_BIN="${CUDA_ROOT}/bin"
-            CUDA_BIN_PATH="$(cygpath -w "${ENV_PREFIX}/Library/bin")"
+            NVCC_FOUND="$(find "${ENV_PREFIX}" -maxdepth 4 -name 'nvcc.exe' | head -n 1)"
+            if [ -z "${NVCC_FOUND}" ]; then
+              echo "::error::nvcc.exe not found under ${ENV_PREFIX}"
+              find "${ENV_PREFIX}" -maxdepth 4 -iname '*nvcc*' || true
+              exit 1
+            fi
+            CUDA_BIN_RAW="$(dirname "${NVCC_FOUND}")"
+            CUDA_ROOT_RAW="$(dirname "${CUDA_BIN_RAW}")"
+            CUDA_ROOT="$(cygpath -m "${CUDA_ROOT_RAW}")"
+            CUDA_BIN="$(cygpath -m "${CUDA_BIN_RAW}")"
+            CUDA_BIN_PATH="$(cygpath -w "${CUDA_BIN_RAW}")"
             NVCC_PATH="${CUDA_BIN}/nvcc.exe"
+            echo "$(cygpath -w "${ENV_PREFIX}/Library/bin")" >> "$GITHUB_PATH"
           else
-            CUDA_ROOT="${ENV_PREFIX}"
-            CUDA_BIN="${CUDA_ROOT}/bin"
+            NVCC_FOUND="$(find "${ENV_PREFIX}" -maxdepth 4 -name 'nvcc' -type f | head -n 1)"
+            if [ -z "${NVCC_FOUND}" ]; then
+              echo "::error::nvcc not found under ${ENV_PREFIX}"
+              find "${ENV_PREFIX}" -maxdepth 4 -iname '*nvcc*' || true
+              exit 1
+            fi
+            CUDA_BIN="$(dirname "${NVCC_FOUND}")"
+            CUDA_ROOT="$(dirname "${CUDA_BIN}")"
             CUDA_BIN_PATH="${CUDA_BIN}"
             NVCC_PATH="${CUDA_BIN}/nvcc"
           fi
@@ -85,9 +102,12 @@ jobs:
           echo "CUDACXX=${NVCC_PATH}" >> "$GITHUB_ENV"
           echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
           echo "${CUDA_BIN_PATH}" >> "$GITHUB_PATH"
+          echo "CUDA_ROOT=${CUDA_ROOT}"
+          echo "NVCC_PATH=${NVCC_PATH}"
           "${NVCC_PATH}" --version
-          "${CUDA_BIN}/cmake" --version
-          "${CUDA_BIN}/ninja" --version
+          export PATH="${CUDA_BIN}:${ENV_PREFIX}/Library/bin:${PATH}"
+          cmake --version
+          ninja --version
 
       - name: Configure Git identity
         run: |
