@@ -527,6 +527,22 @@ def _extract_v2_layers(
                         tf.extractall(target_dir, filter="data")
         finally:
             reader.close()
+    if sys.platform != "win32":
+        import re
+
+        for item in sorted(target_dir.iterdir()):
+            if not item.is_file() or item.is_symlink():
+                continue
+            m = re.match(r"^(lib.+?\.so)\.(\d+)\.(.+)$", item.name)
+            if not m:
+                continue
+            soname = f"{m.group(1)}.{m.group(2)}"
+            soname_path = target_dir / soname
+            if not soname_path.exists() and not soname_path.is_symlink():
+                os.symlink(item.name, soname_path)
+            base_path = target_dir / m.group(1)
+            if not base_path.exists() and not base_path.is_symlink():
+                os.symlink(soname, base_path)
 
 
 def ensure_extracted(

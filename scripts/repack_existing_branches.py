@@ -88,9 +88,19 @@ def main() -> int:
             run(["git", "fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"])
             tag = _branch_tag_from_tree("FETCH_HEAD")
             rel_bin_dir = Path("src") / PKG_MOD / "bin" / args.platform
+            other_plat = "linux-x64" if args.platform == "win-x64" else "win-x64"
+            other_rel_bin_dir = Path("src") / PKG_MOD / "bin" / other_plat
 
-            # Fast-path: if local branch already has v2 payload.manifest.json for this platform, reuse it
-            already_v2 = (
+            # Fast-path: prefer remote FETCH_HEAD v2 payload if present, else local branch v2
+            remote_v2 = (
+                subprocess.run(
+                    ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"FETCH_HEAD:{rel_bin_dir.as_posix()}/payload.manifest.json"],
+                    check=False,
+                    stderr=subprocess.DEVNULL,
+                ).returncode
+                == 0
+            )
+            local_v2 = (
                 subprocess.run(
                     ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{branch}:{rel_bin_dir.as_posix()}/payload.manifest.json"],
                     check=False,
@@ -98,23 +108,34 @@ def main() -> int:
                 ).returncode
                 == 0
             )
-            if already_v2:
-                prev_sha = run(["git", "rev-parse", branch])
+            source_ref = "FETCH_HEAD" if remote_v2 else (run(["git", "rev-parse", branch]) if local_v2 else None)
+            if source_ref is not None:
                 run(["git", "checkout", "-B", branch, original_branch])
-                run(["git", "checkout", prev_sha, "--", str(rel_bin_dir)])
+                run(["git", "checkout", source_ref, "--", str(rel_bin_dir)])
+                has_other = (
+                    subprocess.run(
+                        ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"FETCH_HEAD:{other_rel_bin_dir.as_posix()}/payload.manifest.json"],
+                        check=False,
+                        stderr=subprocess.DEVNULL,
+                    ).returncode
+                    == 0
+                )
+                if has_other:
+                    run(["git", "checkout", "FETCH_HEAD", "--", str(other_rel_bin_dir)])
                 manifest = json.loads((REPO_ROOT / rel_bin_dir / "payload.manifest.json").read_text(encoding="utf-8"))
                 update_version_files(tag, arch)
-                run([
-                    "git",
-                    "add",
+                add_paths = [
                     "pyproject.toml",
                     "recipe/meta.yaml",
                     f"src/{PKG_MOD}/metadata.py",
                     str(rel_bin_dir),
-                ])
-                run(["git", "commit", "-m", f"chore(payload): repack {tag} {branch} ({args.platform}) to layered v2 XZ"])
+                ]
+                if has_other:
+                    add_paths.append(str(other_rel_bin_dir))
+                run(["git", "add", *add_paths])
+                run(["git", "commit", "-m", f"chore(payload): sync {tag} {branch} ({args.platform})"])
                 print(
-                    f"Reused local v2 {branch}: bundle_sha256={manifest['bundle_sha256'][:12]} | "
+                    f"Synced v2 {branch} (from {source_ref[:10]}): bundle_sha256={manifest['bundle_sha256'][:12]} | "
                     + ", ".join(
                         f"{l['name']}={l['compressed_bytes']/1024/1024:.1f}MiB"
                         for l in manifest["layers"]

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import importlib
 import json
 import os
@@ -84,6 +85,46 @@ def _branch_sm(flavor: str) -> tuple[int, int] | None:
     return None
 
 
+def _has_cuda_driver() -> bool:
+    try:
+        if sys.platform == "win32":
+            ctypes.WinDLL("nvcuda.dll")
+        elif sys.platform.startswith("linux"):
+            ctypes.CDLL("libcuda.so.1")
+        return True
+    except OSError:
+        return False
+
+
+def _verify_non_driver_libs_loadable(extracted_dir: Path, cuda_major: int = 12) -> None:
+    if sys.platform == "win32":
+        lib_names = [
+            f"cudart64_{cuda_major}.dll",
+            f"cublasLt64_{cuda_major}.dll",
+            f"cublas64_{cuda_major}.dll",
+            "ggml-base.dll",
+            "ggml-cpu.dll",
+        ]
+    elif sys.platform.startswith("linux"):
+        lib_names = [
+            f"libcudart.so.{cuda_major}",
+            f"libcublasLt.so.{cuda_major}",
+            f"libcublas.so.{cuda_major}",
+            "libggml-base.so",
+        ]
+    else:
+        return
+    for name in lib_names:
+        candidates = sorted(extracted_dir.glob(f"{name}*"))
+        if not candidates:
+            continue
+        target = next((c for c in candidates if c.name == name), candidates[0])
+        if sys.platform == "win32":
+            ctypes.WinDLL(str(target))
+        else:
+            ctypes.CDLL(str(target))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=f"Validate {PKG_NAME} sidecar end-to-end")
     parser.add_argument("--model-path", default=None, help="Path to a GGUF model file")
@@ -120,14 +161,27 @@ def main() -> int:
     extracted_dir = Path(verify_res["extracted_dir"])
     exe_name = "llama-server.exe" if sys.platform == "win32" else "llama-server"
     exe_path = extracted_dir / exe_name
+    _verify_non_driver_libs_loadable(extracted_dir, cuda_major=12)
     ver_proc = subprocess.run(
         [str(exe_path), "--version"],
         capture_output=True,
         text=True,
         timeout=20,
-        check=True,
+        check=False,
     )
-    report["llama_server_version"] = (ver_proc.stdout or ver_proc.stderr).strip()
+    if _has_cuda_driver():
+        if ver_proc.returncode != 0:
+            raise RuntimeError(f"llama-server --version failed: {ver_proc.stderr}")
+        report["llama_server_version"] = (ver_proc.stdout or ver_proc.stderr).strip()
+    else:
+        if sys.platform == "win32" and ver_proc.returncode not in (0, 3221225781, -1073741515):
+            raise RuntimeError(f"Unexpected llama-server exit code {ver_proc.returncode}: {ver_proc.stderr}")
+        if sys.platform.startswith("linux") and not (
+            ver_proc.returncode == 0
+            or (ver_proc.returncode == 127 and "libcuda.so" in (ver_proc.stderr or ""))
+        ):
+            raise RuntimeError(f"Unexpected llama-server exit code {ver_proc.returncode}: {ver_proc.stderr}")
+        report["llama_server_version"] = "skipped_no_host_cuda_driver (bundled runtime libs verified)"
 
     if args.mode == "extract-only":
         report["inference"] = {"status": "skipped", "reason": "extract-only"}
