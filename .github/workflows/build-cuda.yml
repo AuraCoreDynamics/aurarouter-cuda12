@@ -45,11 +45,49 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install CUDA 12.4 Toolkit
-        uses: Jimver/cuda-toolkit@v0.2.36
+      - name: Set up MSVC Developer Command Prompt (Windows)
+        if: inputs.platform == 'win-x64'
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          cuda: "12.4.1"
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cuda_cccl"]'
+          arch: x64
+
+      - name: Install CUDA 12.4 Toolkit & Build Tools
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: cuda-build
+          create-args: >-
+            -c nvidia
+            -c conda-forge
+            cuda-nvcc=12.4.*
+            cuda-cudart-dev=12.4.*
+            libcublas-dev=12.4.*
+            cuda-cccl=12.4.*
+            cmake
+            ninja
+
+      - name: Export CUDA & CMake environment
+        shell: bash -el {0}
+        run: |
+          ENV_PREFIX="${CONDA_PREFIX:-$(micromamba info --base)/envs/cuda-build}"
+          if [ "${{ inputs.platform }}" = "win-x64" ]; then
+            CUDA_ROOT="$(cygpath -m "${ENV_PREFIX}/Library")"
+            CUDA_BIN="${CUDA_ROOT}/bin"
+            CUDA_BIN_PATH="$(cygpath -w "${ENV_PREFIX}/Library/bin")"
+            NVCC_PATH="${CUDA_BIN}/nvcc.exe"
+          else
+            CUDA_ROOT="${ENV_PREFIX}"
+            CUDA_BIN="${CUDA_ROOT}/bin"
+            CUDA_BIN_PATH="${CUDA_BIN}"
+            NVCC_PATH="${CUDA_BIN}/nvcc"
+          fi
+          echo "CUDA_PATH=${CUDA_ROOT}" >> "$GITHUB_ENV"
+          echo "CUDAToolkit_ROOT=${CUDA_ROOT}" >> "$GITHUB_ENV"
+          echo "CUDACXX=${NVCC_PATH}" >> "$GITHUB_ENV"
+          echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
+          echo "${CUDA_BIN_PATH}" >> "$GITHUB_PATH"
+          "${NVCC_PATH}" --version
+          "${CUDA_BIN}/cmake" --version
+          "${CUDA_BIN}/ninja" --version
 
       - name: Configure Git identity
         run: |

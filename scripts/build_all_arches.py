@@ -336,7 +336,7 @@ def main() -> int:
                 stage_dir = Path(tmp) / f"stage_{branch}"
                 stage_dir.mkdir(parents=True, exist_ok=True)
 
-                run([
+                cmake_args = [
                     "cmake", "-S", str(src_dir), "-B", str(build_dir),
                     "-DGGML_CUDA=ON",
                     f"-DCMAKE_CUDA_ARCHITECTURES={arch}",
@@ -344,7 +344,10 @@ def main() -> int:
                     "-DBUILD_SHARED_LIBS=ON",
                     "-DLLAMA_CURL=OFF",
                     "-DLLAMA_BUILD_TESTS=OFF",
-                ])
+                ]
+                if os.environ.get("CMAKE_GENERATOR", "").strip().lower() == "ninja":
+                    cmake_args.append("-DCMAKE_BUILD_TYPE=Release")
+                run(cmake_args)
                 run([
                     "cmake", "--build", str(build_dir),
                     "--target", "llama-server", "--config", "Release", "-j",
