@@ -164,16 +164,20 @@ def validate_staged_artifacts(stage_dir: Path) -> None:
 
 def stage_cuda_runtime_libs(cuda_path: Path, stage_dir: Path) -> None:
     if sys.platform == "win32":
-        search_dirs = (
-            [cuda_path / "bin" / "x64", cuda_path / "bin"]
-            if CUDA_MAJOR >= 13
-            else [cuda_path / "bin"]
-        )
-        lib_dir = next((d for d in search_dirs if d.exists()), search_dirs[0])
+        search_dirs = [
+            cuda_path / "bin" / "x64",
+            cuda_path / "bin",
+            cuda_path / "Library" / "bin",
+            cuda_path.parent / "Library" / "bin",
+        ]
         names = (
             f"cudart64_{CUDA_MAJOR}.dll",
             f"cublas64_{CUDA_MAJOR}.dll",
             f"cublasLt64_{CUDA_MAJOR}.dll",
+        )
+        lib_dir = next(
+            (d for d in search_dirs if d.exists() and any(d.glob(f"{names[0]}*"))),
+            next((d for d in search_dirs if d.exists()), search_dirs[0]),
         )
     else:
         search_dirs = [

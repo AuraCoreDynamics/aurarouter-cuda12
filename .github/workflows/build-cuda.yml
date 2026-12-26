@@ -83,12 +83,23 @@ jobs:
       - name: Export CUDA environment
         shell: pwsh
         run: |
-          $root = "$env:MAMBA_ROOT_PREFIX\envs\cuda-build\Library"
-          "CUDA_PATH=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CUDAToolkit_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $envRoot = "$env:MAMBA_ROOT_PREFIX\envs\cuda-build"
+          $nvcc = Get-ChildItem -Path $envRoot -Recurse -Filter "nvcc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nvcc) {
+            Get-ChildItem -Path $envRoot -Recurse -Depth 3 | Select-Object FullName
+            throw "nvcc.exe not found under $envRoot"
+          }
+          $nvccBin = $nvcc.Directory.FullName
+          $cudaRoot = $nvcc.Directory.Parent.FullName
+          Write-Host "Found nvcc at $($nvcc.FullName) (CUDA_PATH=$cudaRoot)"
+          "CUDA_PATH=$cudaRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CUDAToolkit_ROOT=$cudaRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CUDACXX=$($nvcc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "$env:MAMBA_ROOT_PREFIX\envs\cuda-build\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $nvccBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$envRoot\Library\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$envRoot\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$envRoot\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Configure git identity
         run: |
