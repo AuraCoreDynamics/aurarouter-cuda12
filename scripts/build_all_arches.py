@@ -345,8 +345,13 @@ def main() -> int:
                     "-DGGML_CUDA_FA_ALL_QUANTS=OFF",
                     "-DBUILD_SHARED_LIBS=ON",
                     "-DLLAMA_CURL=OFF",
+                    "-DLLAMA_OPENSSL=OFF",
                     "-DLLAMA_BUILD_TESTS=OFF",
                 ]
+                if sys.platform == "win32":
+                    cmake_args.append(
+                        "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -Xcompiler=/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+                    )
                 if os.environ.get("CMAKE_GENERATOR", "").strip().lower() == "ninja":
                     cmake_args.append("-DCMAKE_BUILD_TYPE=Release")
                 if sys.platform != "win32":
