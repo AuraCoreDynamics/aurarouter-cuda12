@@ -136,7 +136,7 @@ def package_and_split(stage_dir: Path, bin_dir: Path) -> None:
             if old.is_file() or old.is_symlink():
                 old.unlink()
         for new_file in new_payloads:
-            os.replace(new_file, bin_dir / new_file.name)
+            shutil.move(str(new_file), str(bin_dir / new_file.name))
 
 
 def required_artifacts() -> list[str]:
