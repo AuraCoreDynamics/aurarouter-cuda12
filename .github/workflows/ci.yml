@@ -40,7 +40,7 @@ jobs:
           if [ -f "$MANIFEST" ]; then
             echo "Found payload manifest: $MANIFEST"
             python -m aurarouter_cuda12.payload verify --bin-dir "src/aurarouter_cuda12/bin/${{ matrix.plat }}"
-            python scripts/validate_sidecar_e2e.py --mode extract-only --platform "${{ matrix.plat }}"
+            python scripts/validate_sidecar_e2e.py --mode extract-only
           else
             echo "No payload manifest for ${{ matrix.plat }} on this branch; skipping binary extraction."
           fi
