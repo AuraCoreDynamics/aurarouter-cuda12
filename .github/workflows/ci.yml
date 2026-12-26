@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "sm_*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  test-and-verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            plat: win-x64
+          - os: ubuntu-latest
+            plat: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest pyyaml
+
+      - name: Run unit tests
+        run: pytest tests/ -v
+
+      - name: Verify and extract binary payload (if present for platform)
+        shell: bash
+        run: |
+          MANIFEST="src/aurarouter_cuda12/bin/${{ matrix.plat }}/payload.manifest.json"
+          if [ -f "$MANIFEST" ]; then
+            echo "Found payload manifest: $MANIFEST"
+            python -m aurarouter_cuda12.payload verify --bin-dir "src/aurarouter_cuda12/bin/${{ matrix.plat }}"
+            python scripts/validate_sidecar_e2e.py --mode extract-only --platform "${{ matrix.plat }}"
+          else
+            echo "No payload manifest for ${{ matrix.plat }} on this branch; skipping binary extraction."
+          fi

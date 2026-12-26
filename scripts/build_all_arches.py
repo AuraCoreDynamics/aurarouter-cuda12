@@ -21,10 +21,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "src"))
+from aurarouter_cuda12.payload import pack_directory  # noqa: E402
 PKG_NAME = "aurarouter-cuda12"
 PKG_MOD = "aurarouter_cuda12"
 CUDA_MAJOR = 12
@@ -110,33 +113,22 @@ def update_version_files(tag: str, arch: str) -> None:
         (REPO_ROOT / rel_path).write_text(new_text, encoding="utf-8")
 
 
-def package_and_split(stage_dir: Path, bin_dir: Path) -> None:
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="payload_stage_") as tmp_pkg:
-        tmp_out = Path(tmp_pkg)
-        archive = tmp_out / "payload.tar.gz"
-        files = sorted(f for f in stage_dir.iterdir() if f.is_file() or f.is_symlink())
-        with tarfile.open(archive, "w:gz", compresslevel=9) as tf:
-            for f in files:
-                tf.add(f, arcname=f.name, recursive=False)
-
-        if archive.stat().st_size > CHUNK_SIZE:
-            with archive.open("rb") as src:
-                index = 0
-                while True:
-                    chunk = src.read(CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    (tmp_out / f"payload.tar.gz.{index:02d}").write_bytes(chunk)
-                    index += 1
-            archive.unlink()
-
-        new_payloads = sorted(tmp_out.glob("payload.tar.gz*"))
-        for old in list(bin_dir.glob("payload.tar.gz*")):
-            if old.is_file() or old.is_symlink():
-                old.unlink()
-        for new_file in new_payloads:
-            shutil.move(str(new_file), str(bin_dir / new_file.name))
+def package_and_split(
+    stage_dir: Path,
+    bin_dir: Path,
+    *,
+    plat: str,
+    arch: str,
+    target_tag: str,
+) -> None:
+    """Pack staged binaries into v2 layered XZ payload in bin_dir."""
+    pack_directory(
+        stage_dir,
+        bin_dir,
+        platform_id=plat,
+        flavor=f"{CUDA_LABEL} (sm_{arch})",
+        llama_cpp_build=target_tag,
+    )
 
 
 def required_artifacts() -> list[str]:
@@ -184,13 +176,19 @@ def stage_cuda_runtime_libs(cuda_path: Path, stage_dir: Path) -> None:
             f"cublasLt64_{CUDA_MAJOR}.dll",
         )
     else:
-        lib_dir = cuda_path / "lib64"
-        if not lib_dir.exists():
-            lib_dir = cuda_path / "lib"
+        search_dirs = [
+            cuda_path / "lib64",
+            cuda_path / "targets" / "x86_64-linux" / "lib",
+            cuda_path / "lib",
+        ]
         names = (
             f"libcudart.so.{CUDA_MAJOR}",
             f"libcublas.so.{CUDA_MAJOR}",
             f"libcublasLt.so.{CUDA_MAJOR}",
+        )
+        lib_dir = next(
+            (d for d in search_dirs if d.exists() and any(d.glob(f"{names[0]}*"))),
+            next((d for d in search_dirs if d.exists()), search_dirs[0]),
         )
 
     if not lib_dir.exists():
@@ -347,6 +345,12 @@ def main() -> int:
                 ]
                 if os.environ.get("CMAKE_GENERATOR", "").strip().lower() == "ninja":
                     cmake_args.append("-DCMAKE_BUILD_TYPE=Release")
+                if sys.platform != "win32":
+                    cmake_args.extend([
+                        "-DCMAKE_BUILD_RPATH=$ORIGIN",
+                        "-DCMAKE_INSTALL_RPATH=$ORIGIN",
+                        "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON",
+                    ])
                 run(cmake_args)
                 run([
                     "cmake", "--build", str(build_dir),
@@ -356,6 +360,8 @@ def main() -> int:
                 for pattern in ("llama-server.exe", "llama-server", "*.dll", "*.so*"):
                     for f in build_dir.rglob(pattern):
                         if any(x in f.name for x in EXCLUDED_SUBSTRINGS):
+                            continue
+                        if sys.platform != "win32" and (f.name == "libcuda.so" or f.name.startswith("libcuda.so.")):
                             continue
                         dest = stage_dir / f.name
                         if sys.platform != "win32" and f.is_symlink():
@@ -367,28 +373,71 @@ def main() -> int:
 
                 if cuda_env:
                     stage_cuda_runtime_libs(cuda_path, stage_dir)
+                if sys.platform != "win32":
+                    strip_bin = shutil.which("strip")
+                    if strip_bin:
+                        for item in stage_dir.iterdir():
+                            if item.is_file() and not item.is_symlink():
+                                if item.name == "llama-server" or ".so" in item.name:
+                                    subprocess.run([strip_bin, "--strip-unneeded", str(item)], check=False)
                 validate_staged_artifacts(stage_dir)
+
+                other_plat = "linux-x64" if plat == "win-x64" else "win-x64"
+                other_rel_bin_dir = f"src/{PKG_MOD}/bin/{other_plat}"
+                fetch_ok = (
+                    subprocess.run(
+                        ["git", "-C", str(REPO_ROOT), "fetch", "origin", branch],
+                        check=False,
+                    ).returncode
+                    == 0
+                )
 
                 run(["git", "-C", str(REPO_ROOT), "checkout", "-B", branch, original_branch])
                 on_temp_branch = True
+
+                if fetch_ok:
+                    subprocess.run(
+                        ["git", "-C", str(REPO_ROOT), "checkout", "FETCH_HEAD", "--", other_rel_bin_dir],
+                        check=False,
+                        stderr=subprocess.DEVNULL,
+                    )
+
                 rel_bin_dir = Path("src") / PKG_MOD / "bin" / plat
-                package_and_split(stage_dir, REPO_ROOT / rel_bin_dir)
+                package_and_split(
+                    stage_dir,
+                    REPO_ROOT / rel_bin_dir,
+                    plat=plat,
+                    arch=arch,
+                    target_tag=target_tag,
+                )
                 update_version_files(target_tag, arch)
-                run([
-                    "git", "-C", str(REPO_ROOT), "add",
+                add_paths = [
                     "pyproject.toml",
                     "recipe/meta.yaml",
                     f"src/{PKG_MOD}/metadata.py",
                     str(rel_bin_dir),
-                ])
+                ]
+                if (REPO_ROOT / other_rel_bin_dir).exists():
+                    add_paths.append(other_rel_bin_dir)
+                run(["git", "-C", str(REPO_ROOT), "add", *add_paths])
                 run([
                     "git", "-C", str(REPO_ROOT), "commit",
-                    "-m", f"Build {target_tag} for {branch}",
+                    "-m", f"Build {target_tag} for {branch} ({plat})",
                 ])
-                run([
-                    "git", "-C", str(REPO_ROOT), "push",
-                    "--force-with-lease", "-u", "origin", branch,
-                ])
+                for attempt in range(1, 4):
+                    push_res = subprocess.run(
+                        [
+                            "git", "-C", str(REPO_ROOT), "push",
+                            "--force-with-lease", "-u", "origin", branch,
+                        ],
+                        check=False,
+                    )
+                    if push_res.returncode == 0:
+                        break
+                    if attempt == 3:
+                        raise subprocess.CalledProcessError(push_res.returncode, push_res.args)
+                    time.sleep(2 * attempt)
+                    subprocess.run(["git", "-C", str(REPO_ROOT), "fetch", "origin", branch], check=False)
             build_succeeded = True
         finally:
             if not build_succeeded and on_temp_branch:
