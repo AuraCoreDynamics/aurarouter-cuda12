@@ -1,0 +1,222 @@
+{
+  "format_version": 2,
+  "compression": "xz",
+  "platform": "linux-x64",
+  "flavor": "CUDA 12.4 (sm_89)",
+  "llama_cpp_build": "b13171",
+  "bundle_sha256": "314bda16b8f97d530682c8f69fd0daae6153ab69887f3919e5ab0f6c13477612",
+  "layers": [
+    {
+      "name": "cuda-runtime",
+      "raw_bytes": 552270768,
+      "compressed_bytes": 224327580,
+      "chunks": [
+        {
+          "file": "cuda-runtime.tar.xz.00",
+          "size": 99614720,
+          "sha256": "b65df4e408cd735c7d67f644693916ea5ac8a3549901af2d0ea5eb9e0437ea32"
+        },
+        {
+          "file": "cuda-runtime.tar.xz.01",
+          "size": 99614720,
+          "sha256": "7467a77b256aad500e354a6e148f4bb4afb6e7fae494578df4d00fdf117fa508"
+        },
+        {
+          "file": "cuda-runtime.tar.xz.02",
+          "size": 25098140,
+          "sha256": "a072a8bcc3362ae59310de18e108a04cadf931d2ceb8b5fec7e7a6632e3c197d"
+        }
+      ],
+      "files": [
+        {
+          "name": "libcublas.so.12",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "./libcublas.so.12.4.5.8"
+        },
+        {
+          "name": "libcublas.so.12.4.5.8",
+          "size": 109604768,
+          "sha256": "54f61a7f030c263c92695a73d98136a509e98ae37c6bab19b840a4cb54ff3634",
+          "symlink_to": null
+        },
+        {
+          "name": "libcublasLt.so.12",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "./libcublasLt.so.12.4.5.8"
+        },
+        {
+          "name": "libcublasLt.so.12.4.5.8",
+          "size": 441938896,
+          "sha256": "d68569d718842c07fa2a332dd30c2a0685b7b1094ce891212893370f65a84caa",
+          "symlink_to": null
+        },
+        {
+          "name": "libcudart.so.12",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libcudart.so.12.4.127"
+        },
+        {
+          "name": "libcudart.so.12.4.127",
+          "size": 727104,
+          "sha256": "01372dbcf5c2fc2fdbc9867649795ab38672ff6b68844ba3f8f5ad6a24617b50",
+          "symlink_to": null
+        }
+      ]
+    },
+    {
+      "name": "engine",
+      "raw_bytes": 310320840,
+      "compressed_bytes": 63758708,
+      "chunks": [
+        {
+          "file": "engine.tar.xz",
+          "size": 63758708,
+          "sha256": "d4f707cfa5137e5a4562eccc74ae2fd2aa1cca0f1d6b3e7396dcc63faf210437"
+        }
+      ],
+      "files": [
+        {
+          "name": "libggml-base.so",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml-base.so.1"
+        },
+        {
+          "name": "libggml-base.so.1",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml-base.so.1.2.0"
+        },
+        {
+          "name": "libggml-base.so.1.2.0",
+          "size": 878736,
+          "sha256": "22967d6572854262d19612356dd09671706b0b851747524cb01bcd486df293fb",
+          "symlink_to": null
+        },
+        {
+          "name": "libggml-cpu.so",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml-cpu.so.1"
+        },
+        {
+          "name": "libggml-cpu.so.1",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml-cpu.so.1.2.0"
+        },
+        {
+          "name": "libggml-cpu.so.1.2.0",
+          "size": 1780064,
+          "sha256": "2985e98e06effd419b06b060c1ffc884a35c00a684a7cad2d8d61589036cac11",
+          "symlink_to": null
+        },
+        {
+          "name": "libggml-cuda.so",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml-cuda.so.1"
+        },
+        {
+          "name": "libggml-cuda.so.1",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml-cuda.so.1.2.0"
+        },
+        {
+          "name": "libggml-cuda.so.1.2.0",
+          "size": 287811904,
+          "sha256": "0b5c1f88295dfdf34036e47bef7a4845bdf2dc6ecf6a5d5bebf1e4603032db63",
+          "symlink_to": null
+        },
+        {
+          "name": "libggml.so",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml.so.1"
+        },
+        {
+          "name": "libggml.so.1",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libggml.so.1.2.0"
+        },
+        {
+          "name": "libggml.so.1.2.0",
+          "size": 47824,
+          "sha256": "bd2a5fd285f7dff4fe859a072b4ccdb47bd3fec5147bebb9b6faaecdb5d7ea4a",
+          "symlink_to": null
+        },
+        {
+          "name": "libllama-common.so",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libllama-common.so.1"
+        },
+        {
+          "name": "libllama-common.so.1",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libllama-common.so.1.1.1"
+        },
+        {
+          "name": "libllama-common.so.1.1.1",
+          "size": 5283312,
+          "sha256": "5f4fe7a2a9d8e8532eff6dce78dcf73c659b1c1f91a9217ce2bf69f5cde57038",
+          "symlink_to": null
+        },
+        {
+          "name": "libllama-server-impl.so",
+          "size": 6711208,
+          "sha256": "5c03ad7653dc397a3827efc7658c25bc20d7258bb219146acce76e93e64b4225",
+          "symlink_to": null
+        },
+        {
+          "name": "libllama.so",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libllama.so.1"
+        },
+        {
+          "name": "libllama.so.1",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libllama.so.1.1.1"
+        },
+        {
+          "name": "libllama.so.1.1.1",
+          "size": 5143024,
+          "sha256": "cb7fa54f99f1f11778094c060fc03c7300d13ab57f2ed9caca1ea42581e7e2a0",
+          "symlink_to": null
+        },
+        {
+          "name": "libmtmd.so",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libmtmd.so.1"
+        },
+        {
+          "name": "libmtmd.so.1",
+          "size": 0,
+          "sha256": null,
+          "symlink_to": "libmtmd.so.1.1.1"
+        },
+        {
+          "name": "libmtmd.so.1.1.1",
+          "size": 2649816,
+          "sha256": "397e5412ecabb16aa6ba45aa04bf2787a611a91cb58d93a289fdd3a355bb6e41",
+          "symlink_to": null
+        },
+        {
+          "name": "llama-server",
+          "size": 14952,
+          "sha256": "8a2a4de20f8401b0e353f8f62ee6347a5821db3e9b64544f387fb6e225fd9295",
+          "symlink_to": null
+        }
+      ]
+    }
+  ]
+}
