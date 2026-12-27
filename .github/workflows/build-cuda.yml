@@ -76,6 +76,7 @@ jobs:
             cuda-version=12.4
             cuda-nvcc
             cuda-cudart-dev
+            cuda-nvml-dev
             libcublas-dev
             cuda-cccl
             cmake
@@ -150,6 +151,7 @@ jobs:
             cuda-version=12.4
             cuda-nvcc
             cuda-cudart-dev
+            cuda-nvml-dev
             libcublas-dev
             cuda-cccl
             cuda-driver-dev
