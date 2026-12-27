@@ -170,6 +170,8 @@ jobs:
           echo "CC=${ROOT}/bin/x86_64-conda-linux-gnu-cc" >> "$GITHUB_ENV"
           echo "CXX=${ROOT}/bin/x86_64-conda-linux-gnu-c++" >> "$GITHUB_ENV"
           echo "LIBRARY_PATH=${ROOT}/lib:${ROOT}/targets/x86_64-linux/lib:${ROOT}/targets/x86_64-linux/lib/stubs:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=${ROOT}/lib:${ROOT}/targets/x86_64-linux/lib:${ROOT}/targets/x86_64-linux/lib/stubs:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-Wl,-rpath-link,${ROOT}/lib -Wl,-rpath-link,${ROOT}/targets/x86_64-linux/lib -Wl,-rpath-link,${ROOT}/targets/x86_64-linux/lib/stubs ${LDFLAGS:-}" >> "$GITHUB_ENV"
           echo "${ROOT}/bin" >> "$GITHUB_PATH"
 
       - name: Configure git identity
