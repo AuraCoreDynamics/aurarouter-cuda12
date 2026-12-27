@@ -223,6 +223,9 @@ def main() -> int:
         tmp_cfg_path = Path(tf.name)
 
     os.environ["AURAROUTER_BACKEND"] = PKG_NAME
+    prev_cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if not use_gpu:
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     try:
         cfg = ConfigLoader(config_path=str(tmp_cfg_path))
         fabric = ComputeFabric(cfg)
@@ -260,6 +263,11 @@ def main() -> int:
     finally:
         llamacpp_cache.shutdown()
         os.environ.pop("AURAROUTER_BACKEND", None)
+        if not use_gpu:
+            if prev_cvd is None:
+                os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+            else:
+                os.environ["CUDA_VISIBLE_DEVICES"] = prev_cvd
         tmp_cfg_path.unlink(missing_ok=True)
 
     if args.json_out:
